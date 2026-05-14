@@ -1,0 +1,79 @@
+# Streaming Image API Notes
+
+GenImg2 uses raw SSE parsing because `image.model-go.com` can return OpenAI-compatible HTTP paths with non-OpenAI SDK event object names.
+
+## Endpoint
+
+```text
+POST <base_url>/images/generations
+Accept: text/event-stream
+Content-Type: application/json
+Authorization: Bearer <api_key>
+```
+
+Base URL priority:
+
+1. `GENIMG2_BASE_URL`
+2. `OPENAI_BASE_URL`
+3. `https://image.model-go.com/v1`
+
+API key priority:
+
+1. `IMAGE_MODEL_GO_API_KEY`
+2. `GENIMG2_API_KEY`
+3. `OPENAI_API_KEY`
+
+## Payload
+
+Typical payload:
+
+```json
+{
+  "model": "gpt-image-2",
+  "prompt": "...",
+  "n": 1,
+  "stream": true,
+  "partial_images": 3,
+  "size": "1536x864",
+  "quality": "high"
+}
+```
+
+Use `quality: high` for final UI/product images. Use `quality: low` only for quick drafts.
+
+## SSE Formats
+
+Official OpenAI SDK examples may expose events like:
+
+- `image_generation.partial_image`
+- `image_generation.completed`
+
+The model-go compatible endpoint has been observed returning:
+
+```text
+data: {"object": "image.generation.chunk", "data": []}
+data: {"object": "image.generation.result", "data": [{"b64_json": "...", "url": "..."}]}
+data: [DONE]
+```
+
+Save the final file from:
+
+```text
+image.generation.result.data[0].b64_json
+```
+
+Do not report success unless the final image file exists on disk.
+
+## Diagnostics
+
+Record request ids from these headers when present:
+
+- `x-oneapi-request-id`
+- `x-request-id`
+- `openai-request-id`
+
+Common failure meanings:
+
+- `503 No available accounts`: relay matched the user but could not find an available upstream account/channel.
+- Stream ends with no `image.generation.result`: generation did not deliver a final image; retry once with the same stream path.
+- Manifest exists but `saved` is empty: failure, not success.

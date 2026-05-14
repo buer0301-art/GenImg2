@@ -1,0 +1,4 @@
+interface:
+  display_name: "GenImg2"
+  short_description: "Stream images and save partial previews."
+  default_prompt: "Use $genimg2 to stream-generate an image and save the partial previews plus final output."
