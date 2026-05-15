@@ -96,6 +96,11 @@ def parse_args() -> argparse.Namespace:
         help="Compression for jpeg/webp outputs.",
     )
     parser.add_argument("--dry-run", action="store_true", help="Print planned payload and paths only.")
+    parser.add_argument(
+        "--exit-after-final",
+        action="store_true",
+        help="Exit as soon as the final image is saved instead of waiting for [DONE].",
+    )
     return parser.parse_args()
 
 
@@ -198,6 +203,7 @@ def main() -> int:
     saved: list[dict[str, Any]] = []
     partial_index = 0
     final_saved = False
+    stream_done = False
 
     try:
         with httpx.Client(timeout=timeout) as client:
@@ -219,6 +225,7 @@ def main() -> int:
 
                 for event_text in iter_sse_events(response):
                     if event_text == "[DONE]":
+                        stream_done = True
                         break
                     try:
                         event_obj = json.loads(event_text)
@@ -241,6 +248,13 @@ def main() -> int:
                                 "url": item.get("url"),
                                 "revised_prompt": item.get("revised_prompt"),
                             }
+                            ready_record = {
+                                "type": "final_ready",
+                                "path": str(final_path),
+                                "url": item.get("url"),
+                                "request_id": request_id,
+                            }
+                            print(json.dumps(ready_record, ensure_ascii=False), flush=True)
                         else:
                             path = out_dir / f"{basename}-partial-{partial_index}.{ext}"
                             write_b64_image(b64_json, path)
@@ -254,6 +268,10 @@ def main() -> int:
                             partial_index += 1
                         saved.append(record)
                         print(json.dumps(record, ensure_ascii=False), flush=True)
+                        if final_saved and args.exit_after_final:
+                            break
+                    if final_saved and args.exit_after_final:
+                        break
     except httpx.HTTPError as exc:
         error_report = {
             "error": type(exc).__name__,
@@ -271,7 +289,7 @@ def main() -> int:
             saved.append({"type": "promoted_final", "path": str(final_path)})
             print(json.dumps({"type": "promoted_final", "path": str(final_path)}, ensure_ascii=False), flush=True)
 
-    manifest = planned | {"saved": saved}
+    manifest = planned | {"saved": saved, "stream_done": stream_done, "final_ready": final_saved}
     if request_id:
         manifest["request_id"] = request_id
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")

@@ -64,6 +64,12 @@ image.generation.result.data[0].b64_json
 
 Do not report success unless the final image file exists on disk.
 
+Recommended client behavior:
+
+1. When `image.generation.result` arrives, save the final image and emit `final_ready` immediately so the UI can display it.
+2. Keep draining the SSE stream until `[DONE]` in the background.
+3. Use `--exit-after-final` only for tools that intentionally prefer closing the stream right after the image is saved.
+
 ## Diagnostics
 
 Record request ids from these headers when present:
