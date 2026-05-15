@@ -18,7 +18,13 @@ Default behavior is two-phase:
 1. Print `final_ready` immediately after the final image is saved so the caller can display it.
 2. Continue reading the stream until `[DONE]` so relay/accounting state can finish cleanly.
 
-Use `--exit-after-final` only when the caller explicitly wants to close the stream as soon as the final file exists.
+Codex invocation rule:
+
+- Run the script as a long-running command session and poll stdout every 5-10 seconds.
+- As soon as stdout contains `{"type":"final_ready", ...}`, send the saved image to the user immediately with Markdown image syntax.
+- Do not wait for `[DONE]`, manifest writing, file dimension checks, or visual inspection before showing the image.
+- After showing the image, keep draining or poll the command to completion when possible, then report manifest/request metadata separately.
+- Do not add mode flags that change this default. The default is already: show on `final_ready`, then finish `[DONE]` handling in the background.
 
 ```bash
 python /Users/chuxin/.codex/skills/genimg2/scripts/stream_image.py \
@@ -73,10 +79,11 @@ Never print the key value. Dry-run and manifest output may show only `api_key_so
    - `--quality high` for final assets
    - use the size the endpoint actually supports; verify the saved image dimensions with `file` or Pillow.
 4. Run `scripts/stream_image.py`.
-5. Watch stdout for `{"type":"final_ready", ...}` and display that image path immediately.
-6. Verify a real final image file exists at `<basename>-final.<ext>`. Do not report success from the manifest alone.
-7. Inspect the image when visual correctness matters. If dimensions are wrong but the image is otherwise good, either regenerate with a supported size or explicitly post-process and report that fact.
-8. Report the final image path, request id, model, size, quality, and whether partial images were saved.
+5. Poll stdout while the command is still running.
+6. When `{"type":"final_ready", ...}` appears, display that image path immediately.
+7. After the image is already shown, verify a real final image file exists at `<basename>-final.<ext>`. Do not report success from the manifest alone.
+8. Inspect the image when visual correctness matters. If dimensions are wrong but the image is otherwise good, either regenerate with a supported size or explicitly post-process and report that fact.
+9. Report the final image path, request id, model, size, quality, and whether partial images were saved.
 
 ## Failure Rules
 

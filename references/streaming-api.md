@@ -68,7 +68,14 @@ Recommended client behavior:
 
 1. When `image.generation.result` arrives, save the final image and emit `final_ready` immediately so the UI can display it.
 2. Keep draining the SSE stream until `[DONE]` in the background.
-3. Use `--exit-after-final` only for tools that intentionally prefer closing the stream right after the image is saved.
+
+Codex usage requirement:
+
+1. Start `scripts/stream_image.py` as a running shell session.
+2. Poll stdout every 5-10 seconds while generation is running.
+3. On the first `final_ready` JSON line, render the image path immediately in the conversation.
+4. Only after rendering the image should Codex continue waiting for `[DONE]`, manifest output, dimension checks, or visual QA.
+5. Do not introduce optional flags to choose this behavior. This is the default behavior for GenImg2.
 
 ## Diagnostics
 

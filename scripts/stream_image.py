@@ -96,11 +96,6 @@ def parse_args() -> argparse.Namespace:
         help="Compression for jpeg/webp outputs.",
     )
     parser.add_argument("--dry-run", action="store_true", help="Print planned payload and paths only.")
-    parser.add_argument(
-        "--exit-after-final",
-        action="store_true",
-        help="Exit as soon as the final image is saved instead of waiting for [DONE].",
-    )
     return parser.parse_args()
 
 
@@ -268,10 +263,6 @@ def main() -> int:
                             partial_index += 1
                         saved.append(record)
                         print(json.dumps(record, ensure_ascii=False), flush=True)
-                        if final_saved and args.exit_after_final:
-                            break
-                    if final_saved and args.exit_after_final:
-                        break
     except httpx.HTTPError as exc:
         error_report = {
             "error": type(exc).__name__,
