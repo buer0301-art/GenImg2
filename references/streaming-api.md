@@ -74,6 +74,8 @@ If `Content-Type` is missing or inaccurate, inspect the body. JSON, SSE, JSON la
 
 Do not report success unless the final image file exists on disk.
 
+Before a live request, reserve `<basename>-manifest.json` with exclusive creation. Keep the requested basename when it is free; when a manifest or matching final/partial artifact already exists, append a microsecond UTC timestamp and random run ID and reserve that group instead. Use the resolved basename for every final, partial, and manifest path in the run. Only explicit `--overwrite` may reuse the requested basename. Dry runs must not reserve output names. The emitted `final_ready.path` is authoritative.
+
 Recommended client behavior:
 
 1. When either recognized final event arrives, save the final image and emit `final_ready` immediately so the UI can display it.

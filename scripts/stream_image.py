@@ -12,6 +12,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import socket
 import sys
 import tempfile
@@ -141,6 +142,86 @@ def validate_basename(value: str) -> str:
     return value
 
 
+def _has_existing_output_artifacts(
+    out_dir: Path,
+    basename: str,
+    reservation_path: Path,
+) -> bool:
+    final_exact_prefix = f"{basename}-final."
+    final_numbered_prefix = f"{basename}-final-"
+    partial_prefix = f"{basename}-partial-"
+    return any(
+        path != reservation_path
+        and (
+            path.name.startswith(final_exact_prefix)
+            or path.name.startswith(final_numbered_prefix)
+            or path.name.startswith(partial_prefix)
+        )
+        for path in out_dir.iterdir()
+    )
+
+
+def reserve_output_basename(
+    out_dir: Path,
+    preferred: str,
+    *,
+    overwrite: bool = False,
+    now: datetime | None = None,
+    token: str | None = None,
+) -> str:
+    preferred = validate_basename(preferred)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if overwrite:
+        return preferred
+
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    timestamp = current.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    run_token = token or secrets.token_hex(4)
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", run_token):
+        raise ValueError("Output reservation token contains unsupported characters.")
+    unique_stem = f"{preferred}-{timestamp}-{run_token}"
+
+    attempt = 0
+    while True:
+        if attempt == 0:
+            candidate = preferred
+        elif attempt == 1:
+            candidate = unique_stem
+        else:
+            candidate = f"{unique_stem}-{attempt}"
+        reservation_path = out_dir / f"{candidate}-manifest.json"
+        reservation = {
+            "mode": "reservation",
+            "created_at": current.astimezone(timezone.utc).isoformat(),
+            "basename": candidate,
+        }
+        try:
+            descriptor = os.open(
+                reservation_path,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o600,
+            )
+        except FileExistsError:
+            attempt += 1
+            continue
+
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as reservation_file:
+                json.dump(reservation, reservation_file, ensure_ascii=False)
+                reservation_file.write("\n")
+        except BaseException:
+            reservation_path.unlink(missing_ok=True)
+            raise
+
+        if _has_existing_output_artifacts(out_dir, candidate, reservation_path):
+            reservation_path.unlink(missing_ok=True)
+            attempt += 1
+            continue
+        return candidate
+
+
 def resolve_api_key() -> tuple[str | None, str | None]:
     if os.environ.get("IMAGE_MODEL_GO_API_KEY"):
         return os.environ["IMAGE_MODEL_GO_API_KEY"], "IMAGE_MODEL_GO_API_KEY"
@@ -214,6 +295,11 @@ def parse_args() -> argparse.Namespace:
         type=positive_float,
         default=600.0,
         help="Maximum seconds to wait between response bytes, default: 600.",
+    )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Allow an existing basename's image and manifest files to be replaced.",
     )
     parser.add_argument("--dry-run", action="store_true", help="Print planned payload and paths only.")
     return parser.parse_args()
@@ -1058,7 +1144,8 @@ def main() -> int:
         raise SystemExit("gpt-image-2 does not support --background transparent.")
 
     out_dir = Path(args.out_dir)
-    basename = validate_basename(args.basename or make_default_basename(prompt))
+    preferred_basename = validate_basename(args.basename or make_default_basename(prompt))
+    basename = preferred_basename
     ext = "jpg" if args.output_format == "jpeg" else args.output_format
     final_path = out_dir / f"{basename}-final.{ext}"
     manifest_path = out_dir / f"{basename}-manifest.json"
@@ -1102,8 +1189,20 @@ def main() -> int:
     if not api_key:
         raise SystemExit("GENIMG2_API_KEY or OPENAI_API_KEY is not set. Re-run with --dry-run or set the key locally.")
 
-    out_dir.mkdir(parents=True, exist_ok=True)
     url = build_images_url(base_url)
+    basename = reserve_output_basename(
+        out_dir,
+        preferred_basename,
+        overwrite=args.overwrite,
+    )
+    final_path = out_dir / f"{basename}-final.{ext}"
+    manifest_path = out_dir / f"{basename}-manifest.json"
+    planned["paths"] = {
+        "out_dir": str(out_dir),
+        "final": str(final_path),
+        "manifest": str(manifest_path),
+        "partial_pattern": str(out_dir / f"{basename}-partial-<index>.{ext}"),
+    }
     if urlsplit(url).scheme.lower() == "http":
         add_network_warning(
             "insecure_http",

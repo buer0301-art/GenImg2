@@ -44,6 +44,8 @@ Expected outputs:
 - `<out-dir>/<basename>-manifest.json`
 - optional `<out-dir>/<basename>-partial-<index>.png` files if the endpoint emits image partials
 
+The script atomically reserves an output group before each live request. The first run keeps the requested basename; repeated or concurrent runs append a timestamp and random run ID so final, partial, and manifest files cannot overwrite an earlier run. Treat `final_ready.path` as the authoritative filename. Use `--overwrite` only when replacing the requested basename is intentional. Dry runs do not reserve names or create files.
+
 If no final image is saved, treat the run as failed even if a manifest exists. After a recognized final event is saved, the image is ready to display even if the stream is still draining toward `[DONE]`.
 
 ## Base URL
@@ -86,7 +88,7 @@ External error text is redacted before logging, and saved image URLs omit userin
 4. Run `scripts/stream_image.py`.
 5. Poll stdout while the command is still running.
 6. When `{"type":"final_ready", ...}` appears, display that image path immediately.
-7. After the image is already shown, verify a real final image file exists at `<basename>-final.<ext>`. Do not report success from the manifest alone.
+7. After the image is already shown, verify the real final image file from `final_ready.path`. Do not infer the path from the requested basename or report success from the manifest alone.
 8. Inspect the image when visual correctness matters. If dimensions are wrong but the image is otherwise good, either regenerate with a supported size or explicitly post-process and report that fact.
 9. Report the final image path, request id, model, size, quality, and whether partial images were saved.
 

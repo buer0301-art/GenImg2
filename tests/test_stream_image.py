@@ -2054,6 +2054,153 @@ class StreamImageCliTests(unittest.TestCase):
             any(error["error"] == "ResourceLimitError" for error in case.manifest["errors"])
         )
 
+    def test_same_second_default_basename_is_reserved_without_collision(self) -> None:
+        now = datetime(2026, 7, 12, 0, 0, 0, tzinfo=timezone.utc)
+        preferred = stream_image.make_default_basename("雨夜档案馆", now=now)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            out_dir = Path(temp_dir)
+            first = stream_image.reserve_output_basename(
+                out_dir,
+                preferred,
+                now=now,
+                token="runid123",
+            )
+            second = stream_image.reserve_output_basename(
+                out_dir,
+                preferred,
+                now=now,
+                token="runid123",
+            )
+
+        self.assertEqual(first, preferred)
+        self.assertRegex(
+            second,
+            rf"^{preferred}-20260712T000000000000Z-runid123(?:-[0-9]+)?$",
+        )
+        self.assertNotEqual(first, second)
+
+    def test_existing_final_without_manifest_forces_unique_basename(self) -> None:
+        now = datetime(2026, 7, 12, 0, 0, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            out_dir = Path(temp_dir)
+            existing = out_dir / "shot-final.png"
+            existing.write_bytes(b"existing-image")
+
+            reserved = stream_image.reserve_output_basename(
+                out_dir,
+                "shot",
+                now=now,
+                token="runid123",
+            )
+            existing_bytes = existing.read_bytes()
+
+        self.assertNotEqual(reserved, "shot")
+        self.assertEqual(existing_bytes, b"existing-image")
+
+    def test_concurrent_output_reservations_are_unique(self) -> None:
+        now = datetime(2026, 7, 12, 0, 0, 0, tzinfo=timezone.utc)
+        barrier = threading.Barrier(4)
+        results: queue.Queue[str | BaseException] = queue.Queue()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            out_dir = Path(temp_dir)
+
+            def reserve() -> None:
+                try:
+                    barrier.wait(timeout=5)
+                    results.put(
+                        stream_image.reserve_output_basename(
+                            out_dir,
+                            "concurrent",
+                            now=now,
+                            token="runid123",
+                        )
+                    )
+                except BaseException as exc:
+                    results.put(exc)
+
+            threads = [threading.Thread(target=reserve) for _ in range(4)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=5)
+
+            reserved = [results.get_nowait() for _ in range(4)]
+
+        failures = [value for value in reserved if isinstance(value, BaseException)]
+        self.assertEqual(failures, [])
+        names = [value for value in reserved if isinstance(value, str)]
+        self.assertEqual(len(set(names)), 4)
+        self.assertIn("concurrent", names)
+
+    def test_repeated_multi_image_runs_keep_separate_output_groups(self) -> None:
+        multi_event = {
+            "type": "image_generation.completed",
+            "data": [
+                {"b64_json": ONE_PIXEL_PNG},
+                {"b64_json": ONE_PIXEL_PNG},
+            ],
+        }
+        single_event = {
+            "type": "image_generation.completed",
+            "b64_json": ONE_PIXEL_PNG,
+        }
+        multi_body = (
+            f"data: {json.dumps(multi_event)}\n\ndata: [DONE]\n\n".encode("utf-8")
+        )
+        single_body = (
+            f"data: {json.dumps(single_event)}\n\ndata: [DONE]\n\n".encode("utf-8")
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            out_dir = Path(temp_dir)
+            with _Server(multi_body, "text/event-stream") as first_server:
+                first = _run_script(f"{first_server.base_url}/v1", out_dir)
+            with _Server(single_body, "text/event-stream") as second_server:
+                second = _run_script(f"{second_server.base_url}/v1", out_dir)
+
+            final_names = sorted(path.name for path in out_dir.glob("*-final*.png"))
+            manifest_names = sorted(path.name for path in out_dir.glob("*-manifest.json"))
+            second_ready = next(
+                json.loads(line)
+                for line in second.stdout.splitlines()
+                if '"type": "final_ready"' in line
+            )
+
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(len(final_names), 3)
+        self.assertIn("test-final.png", final_names)
+        self.assertIn("test-final-2.png", final_names)
+        self.assertEqual(len(manifest_names), 2)
+        self.assertNotEqual(Path(second_ready["path"]).name, "test-final.png")
+
+    def test_overwrite_flag_reuses_exact_basename(self) -> None:
+        event = {
+            "type": "image_generation.completed",
+            "b64_json": ONE_PIXEL_PNG,
+        }
+        body = f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n".encode("utf-8")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            out_dir = Path(temp_dir)
+            with _Server(body, "text/event-stream") as server:
+                first = _run_script(f"{server.base_url}/v1", out_dir)
+                (out_dir / "test-final.png").write_bytes(b"replace-me")
+                second = _run_script(
+                    f"{server.base_url}/v1",
+                    out_dir,
+                    ["--overwrite"],
+                )
+            final_bytes = (out_dir / "test-final.png").read_bytes()
+            manifest_names = sorted(path.name for path in out_dir.glob("*-manifest.json"))
+
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(final_bytes, ONE_PIXEL_PNG_BYTES)
+        self.assertEqual(manifest_names, ["test-manifest.json"])
+
     def test_read_timeout_default_is_ten_minutes(self) -> None:
         with mock.patch.object(
             sys,

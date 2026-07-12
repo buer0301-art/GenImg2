@@ -31,6 +31,8 @@ Expected outputs:
 - `output/genimg2/mug-manifest.json`
 - optional partial preview images if the endpoint emits them
 
+Live runs atomically reserve the output group. The first run keeps `mug`; if that name is already reserved or has existing final/partial files, the script appends a timestamp and random run ID to the basename. This keeps repeated, concurrent, and multi-image runs separate. Read the emitted `final_ready.path` for the actual final filename. Pass `--overwrite` only to intentionally reuse and replace the exact requested basename. `--dry-run` never reserves a name or creates output files.
+
 ## Configuration
 
 Base URL priority:
