@@ -17,6 +17,8 @@ Base URL priority:
 2. `OPENAI_BASE_URL`
 3. `https://image.model-go.com/v1`
 
+If the configured value contains only the origin, the client inserts `/v1` before `/images/generations`.
+
 API key priority:
 
 1. `IMAGE_MODEL_GO_API_KEY`
@@ -41,33 +43,43 @@ Typical payload:
 
 Use `quality: high` for final UI/product images. Use `quality: low` only for quick drafts.
 
-## SSE Formats
+## Response Formats
 
 Official OpenAI SDK examples may expose events like:
 
 - `image_generation.partial_image`
 - `image_generation.completed`
 
-The model-go compatible endpoint has been observed returning:
+The model-go compatible endpoint has been observed returning either form:
 
 ```text
 data: {"object": "image.generation.chunk", "data": []}
 data: {"object": "image.generation.result", "data": [{"b64_json": "...", "url": "..."}]}
+data: {"type": "image_generation.completed", "b64_json": "...", "url": "..."}
 data: [DONE]
 ```
 
-Save the final file from:
+Save the final file from either location:
 
 ```text
 image.generation.result.data[0].b64_json
+image_generation.completed.b64_json
 ```
+
+The client also accepts JSON Images responses with image objects at the root or inside bounded approved wrappers: `data`, `output`, `outputs`, `result`, `results`, `response`, `images`, `image`, `artifacts`, and `generations`. Supported image fields include `b64_json`, `base64`, `image_base64`, `url`, `image_url`, and `download_url`; an approved container may also hold a direct base64, data-URL, or absolute HTTP(S) string. Ignore direct input/message/text/tool/audio nodes, but allow image-producing wrappers such as `text_to_image`. Record failed sibling items without discarding successful images. Do not search message/content trees; they can contain input images.
+
+For SSE, collect the `event:` field plus JSON `object`, `type`, `event`, `status`, and `state` labels. Preserve item/wrapper state while expanding approved containers: an item marked partial or processing stays a preview even inside a broader completed JSON response. Explicit final labels take precedence over partial/chunk labels on the same item, while failed/error/incomplete/cancelled labels take precedence over final. A normal, well-formed EOF is a clean transport completion even when `[DONE]` is omitted; invalid SSE JSON blocks unknown-event promotion.
+
+If `Content-Type` is missing or inaccurate, inspect the body. JSON, SSE, JSON labeled as SSE, and SSE labeled as JSON or `text/plain` are accepted; HTML and other unrelated bodies remain protocol errors.
 
 Do not report success unless the final image file exists on disk.
 
 Recommended client behavior:
 
-1. When `image.generation.result` arrives, save the final image and emit `final_ready` immediately so the UI can display it.
+1. When either recognized final event arrives, save the final image and emit `final_ready` immediately so the UI can display it.
 2. Keep draining the SSE stream until `[DONE]` in the background.
+
+URL-only payloads are fetched with an independent unauthenticated request. Strip userinfo/sensitive paths/query/fragment from logs, reject URL credentials, and limit redirects and bytes. Pillow-decoded file bytes and the requested output format are authoritative; images over 40 megapixels are rejected, and an inaccurate HTTP image MIME header is advisory. Data-URL MIME declarations are still enforced.
 
 Codex usage requirement:
 
@@ -88,5 +100,7 @@ Record request ids from these headers when present:
 Common failure meanings:
 
 - `503 No available accounts`: relay matched the user but could not find an available upstream account/channel.
-- Stream ends with no `image.generation.result`: generation did not deliver a final image; retry once with the same stream path.
+- Stream ends with no recognized final event: generation did not deliver a final image; retry once with the same stream path.
 - Manifest exists but `saved` is empty: failure, not success.
+- `ImagePayloadError`: the base64, URL download, MIME, image bytes, or requested format failed validation.
+- `UnexpectedContentType`: the endpoint returned neither SSE nor JSON, commonly because the base URL resolved to a web page.

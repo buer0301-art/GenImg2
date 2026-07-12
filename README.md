@@ -2,10 +2,17 @@
 
 Codex skill for generating images through an OpenAI-compatible streaming Images API.
 
-The skill uses raw Server-Sent Events parsing so it can work with endpoints that emit
-custom image events such as `image.generation.chunk` and `image.generation.result`.
+The skill accepts raw Server-Sent Events and JSON fallback responses. It can sniff JSON
+or SSE when a relay omits or mislabels `Content-Type`, expand bounded response wrappers,
+and save base64, data-URL, URL-only, or multi-image payloads.
 
 ## Usage
+
+Install runtime dependencies once:
+
+```bash
+python -m pip install -r requirements.txt
+```
 
 ```bash
 python scripts/stream_image.py \
@@ -32,6 +39,8 @@ Base URL priority:
 2. `OPENAI_BASE_URL`
 3. `https://image.model-go.com/v1`
 
+Origin-only values such as `https://image.model-go.com` automatically use the `/v1/images/generations` API path.
+
 API key priority:
 
 1. `IMAGE_MODEL_GO_API_KEY`
@@ -39,3 +48,5 @@ API key priority:
 3. `OPENAI_API_KEY`
 
 The script never prints the API key value.
+
+Returned URLs are sanitized in logs, downloads are unauthenticated, and base64/downloaded images are limited to 64 MiB each. Pillow must fully decode saved PNG, JPEG, or WebP bytes, dimensions are capped at 40 megapixels, and the detected format must match the request; an inaccurate HTTP image MIME header is treated as advisory.
